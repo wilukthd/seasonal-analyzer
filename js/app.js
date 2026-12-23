@@ -109,13 +109,21 @@ function showFatalError(detail) {
 
   async function handleBundle(file) {
     const bundle = await SalesParser.parseBundle(file);
-    const tally = { isNew: 0, added: 0, updated: 0 };
+    const tally = { isNew: 0, added: 0, updated: 0, dropped: 0 };
+    // an older file than the one loaded only merges; it never removes anything
+    const current = await SalesDB.isCurrentBundle(bundle.dataThrough);
+    const opts = { replaceThrough: current ? bundle.dataThrough : null };
     for (const s of bundle.series) {
-      const result = await SalesDB.mergeAndPut({ ...s, sourceFileName: file.name });
+      const result = await SalesDB.mergeAndPut({ ...s, sourceFileName: file.name }, opts);
       if (result.isNew) tally.isNew++;
+      tally.dropped += result.dropped || 0;
       tally.added += result.isNew ? 0 : result.added;
       tally.updated += result.updated;
     }
+    const removed = current ? await SalesDB.removeRetired(bundle.series) : [];
+    if (!current) logRow(file.name, true, t('upload.bundleOlder'));
+    if (tally.dropped) logRow(file.name, true, t('upload.bundleDropped', tally.dropped));
+    removed.forEach((r) => logRow(r.name, true, t('upload.bundleRemoved', r.movedTo, r.notes)));
     logRow(file.name, true, t('upload.bundleDone', bundle.series.length, tally.isNew, tally.added, tally.updated, bundle.dataThrough));
   }
 

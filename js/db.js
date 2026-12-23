@@ -82,7 +82,9 @@ const SalesDB = (() => {
     return meta;
   }
 
-  async function mergeAndPut(incoming) {
+  // replaceThrough (products.json only): the file holds the full history up to this 月度, so stored
+  // months up to it that the file no longer has are dropped instead of kept.
+  async function mergeAndPut(incoming, { replaceThrough = null } = {}) {
     const existing = await get(incoming.name);
     const now = new Date().toISOString();
 
@@ -101,7 +103,13 @@ const SalesDB = (() => {
     }
 
     const byKey = {};
-    existing.rows.forEach((r) => { byKey[r.ymKey] = r; });
+    const incomingKeys = new Set(incoming.rows.map((r) => r.ymKey));
+    const replace = replaceThrough && existing.skus !== undefined;
+    let dropped = 0;
+    existing.rows.forEach((r) => {
+      if (replace && r.ymKey <= replaceThrough && !incomingKeys.has(r.ymKey)) dropped++;
+      else byKey[r.ymKey] = r;
+    });
 
     let added = 0, updated = 0, unchanged = 0;
     incoming.rows.forEach((r) => {
@@ -123,7 +131,45 @@ const SalesDB = (() => {
       ...pickMeta(incoming, existing),
     };
     await put(record);
-    return { record, isNew: false, added, updated, unchanged };
+    return { record, isNew: false, added, updated, unchanged, dropped };
+  }
+
+  // Is this products.json at least as recent as the one already loaded? Only then may it remove data.
+  async function isCurrentBundle(dataThrough) {
+    if (!dataThrough) return false;
+    const stored = (await getAll()).filter((p) => p.skus !== undefined);
+    return stored.every((p) => p.rows.every((r) => r.ymKey <= dataThrough));
+  }
+
+  // After a products.json import: remove series that came from an earlier products.json and are not
+  // in this one (renamed or merged 中区分), otherwise their sales count twice. Their notes move to
+  // the series that now holds most of their SKUs; a series with notes and no such successor stays.
+  // .xlsx uploads (no skus) are never touched.
+  async function removeRetired(series) {
+    const names = new Set(series.map((s) => s.name));
+    const owner = new Map();
+    series.forEach((s) => (s.skus || []).forEach((k) => owner.set(k.code, s.name)));
+    const removed = [];
+    for (const p of await getAll()) {
+      if (p.skus === undefined || names.has(p.name)) continue;
+      const votes = {};
+      p.skus.forEach((k) => { const o = owner.get(k.code); if (o) votes[o] = (votes[o] || 0) + 1; });
+      const movedTo = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0] || null;
+      const notes = Object.entries(p.notes || {});
+      if (notes.length) {
+        if (!movedTo) continue;
+        const target = await get(movedTo);
+        const merged = { ...(target.notes || {}) };
+        notes.forEach(([ym, note]) => {
+          const text = `［${p.name}］${note}`;
+          merged[ym] = merged[ym] ? `${merged[ym]}\n${text}` : text;
+        });
+        await put({ ...target, notes: merged });
+      }
+      await remove(p.name);
+      removed.push({ name: p.name, movedTo, notes: notes.length });
+    }
+    return removed;
   }
 
   // Set (or clear, if note is empty) the note for a specific product+month.
@@ -150,5 +196,5 @@ const SalesDB = (() => {
     });
   }
 
-  return { put, mergeAndPut, setNote, getAll, get, remove };
+  return { put, mergeAndPut, isCurrentBundle, removeRetired, setNote, getAll, get, remove };
 })();

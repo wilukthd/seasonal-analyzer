@@ -12,11 +12,14 @@ remembered (via `localStorage`) for your next visit.
 The main input is `products.json`, built monthly by `seasonal\run.ps1` in the kago-analysis
 repo: every 中区分 series × 月度 with sales, quantity, lines (購入件数), orders (注文件数),
 customers, plus each series' SKUs. Drop it on the Upload tab; all series load in a couple of
-seconds and merge by month like any upload, keeping your notes.
+seconds, keeping your notes. The file holds the full history, so it replaces the previous one:
+series and months that are no longer in it (a renamed or merged 中区分) are removed, and the
+upload log names them. Notes on a removed series move to the series that now holds most of its
+SKUs. An older file than the one loaded only merges, and `.xlsx` uploads are never removed.
 
 - **Never put products.json (or any .xlsx / .csv) in this folder.** This repo goes to GitHub
   Pages, which is public. `.gitignore` blocks those types as a safety net. Load the file from
-  the share or from `kago-analysis\seasonal\out\`.
+  the share or from `Desktop\claude-work\seasonal\out\`.
 - **Scope bar** (商品一覧 and 季節カレンダー): 会計区分 chips — 商品売上高 and manual
   `.xlsx` uploads are on by default — and a toggle for ended series (no SKU in the current
   中区分 master). The choice is remembered in this browser.
