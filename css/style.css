@@ -360,6 +360,23 @@ html, body {
 .class-tag.stale-tag { background: #FBEDEB; color: var(--danger); margin-left: 6px; }
 .class-tag.ended-tag { background: var(--line-soft); color: var(--ink-soft); margin-left: 6px; }
 
+/* sales rank: A / B / C by last-12-月度 sales */
+.rank-badge {
+  display: inline-block;
+  min-width: 17px;
+  margin-right: 6px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+}
+.rank-badge.is-A { background: var(--ink); color: #FFFFFF; }
+.rank-badge.is-B { background: #C9D3D8; color: var(--ink); }
+.rank-badge.is-C, .rank-badge.is-none { background: var(--line-soft); color: var(--ink-soft); }
+
 /* 会計区分 / ended-series scope, shared by products list and calendar */
 .scope-bar {
   display: flex;
@@ -906,14 +923,16 @@ tr:hover td { background: var(--paper); }
   table-layout: fixed;
 }
 
-.calendar-wrap col.col-name { width: 15%; }
+.calendar-wrap col.col-name { width: 17%; }
+.calendar-wrap col.col-sales { width: 7%; }
 .calendar-wrap col.col-month { width: 5%; }
-.calendar-wrap col.col-class { width: 17%; }
-.calendar-wrap col.col-eta2 { width: 8%; }
+.calendar-wrap col.col-class { width: 11%; }
+.calendar-wrap col.col-eta2 { width: 5%; }
 
 .calendar-wrap th, .calendar-wrap td { padding: 8px 4px; }
 .calendar-wrap th:first-child, .calendar-wrap td:first-child { padding-left: 10px; }
 
+.calendar-wrap th[data-sort="sales12"] { white-space: normal; line-height: 1.25; }
 .calendar-wrap th.sortable { cursor: pointer; }
 .calendar-wrap th.sortable:hover { color: var(--seasonal); }
 .calendar-wrap td.name-cell {

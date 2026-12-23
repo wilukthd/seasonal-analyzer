@@ -23,6 +23,17 @@ SKUs. An older file than the one loaded only merges, and `.xlsx` uploads are nev
 - **Scope bar** (商品一覧 and 季節カレンダー): 会計区分 chips — 商品売上高 and manual
   `.xlsx` uploads are on by default — and a toggle for ended series (no SKU in the current
   中区分 master). The choice is remembered in this browser.
+- **売上ランク** (商品一覧, 季節カレンダー, 勢い): A / B / C by sales in the last 12 月度 over the
+  商品売上高 series — A = the series that make up the top 70% of sales, B = up to 90%, C = the
+  rest, 売上なし = nothing sold. Other 会計区分 and uploads get the rank their sales would have
+  there. Ranks use every 受注方法, so the top-bar filter never changes them. Each page has its own
+  rank filter, remembered in this browser; the calendar starts on A + B.
+- **影響額** (季節カレンダー, next to 絶対 / 店舗全体比): the seasonal index in yen, i.e. roughly how
+  much more or less a series sells in a 月度 than in its average month =
+  (last-12-月度 sales ÷ 12) × (index ÷ mean of its 12 indexes − 1). The index is geometric, so
+  its mean is above 100% for strongly seasonal series (up to ~200%); without the division those
+  would be overstated. A series' 12 月度 add up to zero. It follows 期間 and 受注方法. For series
+  without a seasonal verdict the figures are mostly noise, as with the index itself.
 - **SKU drill-down** (detail page): each top spike lists the SKUs that made it, with their
   share of that month; the SKU card lists every SKU with last-12-月度 and all-time sales.
 - **SKU filter** (detail page): tick SKUs in the SKU card (or press のみ) and the whole page —

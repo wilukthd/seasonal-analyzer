@@ -297,6 +297,93 @@ function showFatalError(detail) {
     return rows.reduce((s, r) => (r.ymKey >= fromYm ? s + r.sales : s), 0);
   }
 
+  // ---------------- sales rank (A / B / C) ----------------
+  // By sales in the last 12 月度, over the 商品売上高 series: A = the series that make up the top 70%,
+  // B = up to 90%, C = the rest, none = no sales. Other 会計区分 and uploads get the rank their sales
+  // would have there. Always on sales over every 受注方法, so the top-bar filter never moves a rank.
+  const RANKS = ['A', 'B', 'C', 'none'];
+  const RANK_CUTS = [0.7, 0.9];
+  let rankMin = { A: Infinity, B: Infinity };
+  const rankMap = new Map();
+  function updateRanks(all) {
+    rankMap.clear();
+    if (!all.length) return;
+    const from12 = shiftYm(latestYm(all), -11);
+    const of = (k) => all.filter((p) => acctKey(p) === k);
+    const pool = [of('商品売上高'), of(ACCT_MANUAL), all].find((x) => x.length);
+    const sales = pool.map((p) => sumSince(p.rows, from12)).filter((v) => v > 0).sort((a, b) => b - a);
+    const total = sales.reduce((s, v) => s + v, 0);
+    rankMin = { A: Infinity, B: Infinity };
+    let before = 0;
+    sales.forEach((v) => {
+      if (before < RANK_CUTS[0] * total) rankMin.A = v;
+      if (before < RANK_CUTS[1] * total) rankMin.B = v;
+      before += v;
+    });
+    all.forEach((p) => {
+      const v = sumSince(p.rows, from12);
+      rankMap.set(p.name, v <= 0 ? 'none' : (v >= rankMin.A ? 'A' : (v >= rankMin.B ? 'B' : 'C')));
+    });
+  }
+  const rankOf = (name) => rankMap.get(name) || 'none';
+  const rankLabel = (r) => (r === 'none' ? t('rank.none') : r);
+  function rankTip(r) {
+    if (r === 'A') return t('rank.tipA', fmtCompactYen(rankMin.A));
+    if (r === 'B') return t('rank.tipB', fmtCompactYen(rankMin.B));
+    return t(r === 'C' ? 'rank.tipC' : 'rank.tipNone');
+  }
+  const rankBadge = (name) => {
+    const r = rankOf(name);
+    return `<span class="rank-badge is-${r}" title="${escapeHtml(rankTip(r))}">${r === 'none' ? '–' : r}</span>`;
+  };
+  // Each page keeps its own choice; the calendar starts on A + B.
+  const RANK_KEY = 'thd-sales-ledger-rank';
+  const rankFilter = (() => {
+    const f = { products: RANKS, calendar: ['A', 'B'], momentum: RANKS };
+    try {
+      const saved = JSON.parse(localStorage.getItem(RANK_KEY) || '{}');
+      Object.keys(f).forEach((k) => { if (Array.isArray(saved[k])) f[k] = RANKS.filter((r) => saved[k].includes(r)); });
+    } catch (e) { /* ignore */ }
+    return f;
+  })();
+  const inRank = (page) => (x) => rankFilter[page].includes(rankOf(x.name));
+  function renderRankBar(page, items, onChange) {
+    const box = document.getElementById(page + '-rank');
+    box.innerHTML = `<span class="scope-label">${escapeHtml(t('rank.label'))}</span>` + RANKS.map((r) => `
+      <label class="scope-chip${rankFilter[page].includes(r) ? ' is-on' : ''}" title="${escapeHtml(rankTip(r))}">
+        <input type="checkbox" value="${r}" ${rankFilter[page].includes(r) ? 'checked' : ''} />
+        ${escapeHtml(rankLabel(r))} <span class="scope-n">${items.filter((x) => rankOf(x.name) === r).length}</span>
+      </label>`).join('');
+    box.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => {
+      rankFilter[page] = Array.from(box.querySelectorAll('input:checked')).map((b) => b.value);
+      try { localStorage.setItem(RANK_KEY, JSON.stringify(rankFilter)); } catch (e) { /* ignore */ }
+      onChange();
+    }));
+  }
+
+  // ---------------- 影響額: the seasonal index in yen (calendar) ----------------
+  // How much more or less a series sells in a 月度 than in its average month:
+  //   average monthly sales (last 12 月度 ÷ 12) × (seasonal index ÷ mean of its 12 indexes − 1)
+  // The index is a geometric one, so its mean is above 100% for strongly seasonal series; dividing by
+  // it makes the 12 月度 add up to zero.
+  let calYen = false;
+  const meanIndex = (seasonal) => seasonal.reduce((s, x) => s + x.index, 0) / seasonal.length;
+  const impactOf = (c, s) => (c.sales12 / 12) * (s.index / meanIndex(c.seasonal) - 1);
+  const calValue = (c, s) => (calYen ? impactOf(c, s) : seasonValue(s));
+  function fmtImpact(v) {
+    const a = Math.abs(v);
+    if (a < 500) return '±0';
+    const sign = v > 0 ? '+' : '−';
+    if (I18N.getLang() === 'en') return sign + (a >= 999500 ? (a / 1e6).toFixed(1) + 'M' : Math.round(a / 1e3) + 'K');
+    const man = a / 1e4;
+    return sign + (man >= 9.95 ? Math.round(man) : man.toFixed(1)) + '万';
+  }
+  // Yen cells use the heat colours with the square root of the size, against the biggest one shown.
+  let impactMax = 1;
+  const impactShade = (v) => 1 + 0.5 * Math.sign(v) * Math.sqrt(Math.min(1, Math.abs(v) / impactMax));
+  const maxImpact = (items) => Math.max(1, ...items.filter((c) => !c.tentative)
+    .flatMap((c) => c.seasonal.map((s) => Math.abs(impactOf(c, s)))));
+
   let productsSearch = '';
   let productsSortKey = 'sales12';
   let productsSortDir = -1;
@@ -315,7 +402,7 @@ function showFatalError(detail) {
       empty.hidden = false;
       noResults.hidden = true;
       countEl.textContent = '';
-      scopeBar.innerHTML = '';
+      scopeBar.innerHTML = document.getElementById('products-rank').innerHTML = '';
       return;
     }
     empty.hidden = true;
@@ -346,9 +433,11 @@ function showFatalError(detail) {
       };
     });
 
+    renderRankBar('products', computed, renderProductsList);
+    const ranked = computed.filter(inRank('products'));
     const filtered = productsSearch
-      ? computed.filter((p) => p.name.toLowerCase().includes(productsSearch.toLowerCase()))
-      : computed;
+      ? ranked.filter((p) => p.name.toLowerCase().includes(productsSearch.toLowerCase()))
+      : ranked;
 
     filtered.sort((a, b) => {
       let av, bv;
@@ -375,7 +464,7 @@ function showFatalError(detail) {
         ? `<span class="class-tag stale-tag" title="${escapeHtml(t('products.staleTitle', p.staleBehind))}">${escapeHtml(t('products.staleTag'))}</span>`
         : (p.active ? '' : `<span class="class-tag ended-tag">${escapeHtml(t('products.endedTag'))}</span>`);
       tr.innerHTML = `
-        <td class="name-cell">${escapeHtml(p.name)}</td>
+        <td class="name-cell">${rankBadge(p.name)}${escapeHtml(p.name)}</td>
         <td>${t('products.dateRange', p.firstYm, p.lastYm)}</td>
         <td class="pct-cell">${p.months}</td>
         <td class="pct-cell">${p.sales12 ? fmtCompactYen(p.sales12) : '—'}</td>
@@ -855,10 +944,19 @@ function showFatalError(detail) {
 
   function setSeasonMode(mode) {
     seasonMode = mode;
-    document.querySelectorAll('.season-mode-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === mode));
+    // 影響額 is a calendar-only view of the absolute index, so it only switches off the calendar's buttons
+    document.querySelectorAll('.season-mode-btn').forEach((b) => b.classList.toggle('is-active',
+      b.dataset.mode === mode && !(calYen && b.closest('#view-calendar'))));
+    document.getElementById('cal-yen-btn').classList.toggle('is-active', calYen);
   }
+  document.getElementById('cal-yen-btn').addEventListener('click', () => {
+    calYen = true;
+    setSeasonMode(seasonMode);
+    renderCalendar();
+  });
   document.querySelectorAll('.season-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.closest('#view-calendar')) calYen = false;
       setSeasonMode(btn.dataset.mode);
       if (seasonAnalysis && document.getElementById('view-detail').classList.contains('is-active')) renderSeasonalBars(seasonAnalysis);
       if (document.getElementById('view-calendar').classList.contains('is-active')) renderCalendar();
@@ -1309,7 +1407,7 @@ function showFatalError(detail) {
       empty.hidden = false;
       noResults.hidden = true;
       countEl.textContent = '';
-      scopeBar.innerHTML = '';
+      scopeBar.innerHTML = document.getElementById('calendar-rank').innerHTML = '';
       updateCalendarSortIndicators();
       return;
     }
@@ -1320,9 +1418,11 @@ function showFatalError(detail) {
     const from12 = shiftYm(latestYm(products), -11);
     const computed = products.filter(inScope).filter(inPeriod).map((p) => {
       const analysis = analysisOf(p);
-      const peak = analysis.seasonal.reduce((a, b) => (seasonValue(b) > seasonValue(a) ? b : a));
+      const v = (s) => (calYen ? s.index : seasonValue(s));
+      const peak = analysis.seasonal.reduce((a, b) => (v(b) > v(a) ? b : a));
       return {
         name: p.name,
+        sales12: Math.max(0, sumSince(p.rows, from12)),
         growth: growthOf(p.rows, from12),
         seasonal: analysis.seasonal,
         classification: analysis.classification,
@@ -1333,7 +1433,11 @@ function showFatalError(detail) {
       };
     });
 
-    const filtered = applyCalendarFilters(computed);
+    renderRankBar('calendar', computed, renderCalendar);
+    const ranked = computed.filter(inRank('calendar'));
+    impactMax = maxImpact(ranked);
+    document.getElementById('calendar-yen-note').hidden = !calYen;
+    const filtered = applyCalendarFilters(ranked);
     sortCalendarRows(filtered);
 
     countEl.textContent = t('calendar.count', filtered.length, products.length) + periodNote() + channelNote();
@@ -1341,11 +1445,12 @@ function showFatalError(detail) {
     filtered.forEach((c) => tbody.appendChild(buildCalendarRow(c)));
     updateCalendarSortIndicators();
     // the visual view has its own 判定 chips, so only the name filter carries over
-    if (isVisual()) renderCalendarVisual(computed.filter((c) => !calendarColumnFilters.name || calendarColumnFilters.name.has(c.name)));
+    if (isVisual()) renderCalendarVisual(ranked.filter((c) => !calendarColumnFilters.name || calendarColumnFilters.name.has(c.name)));
   }
 
   function calHeaderLabel(key) {
     if (key === 'name') return t('calendar.thName');
+    if (key === 'sales12') return t('calendar.thSales12');
     if (key === 'class') return t('calendar.thClass');
     if (key === 'eta2') return t('calendar.thEta2');
     if (key.startsWith('m')) return monthLabel(key.slice(1));
@@ -1376,11 +1481,12 @@ function showFatalError(detail) {
       let av, bv;
       if (calendarSortKey === 'name') { av = a.name; bv = b.name; return calendarSortDir * av.localeCompare(bv, 'ja'); }
       if (calendarSortKey === 'eta2') { av = a.eta2; bv = b.eta2; }
+      else if (calendarSortKey === 'sales12') { av = a.sales12; bv = b.sales12; }
       else if (calendarSortKey === 'class') { av = clsLabel(a.classification.key); bv = clsLabel(b.classification.key); return calendarSortDir * av.localeCompare(bv, 'ja'); }
       else {
         const idx = parseInt(calendarSortKey.replace('m', ''), 10) - 1;
-        av = seasonValue(a.seasonal[idx]);
-        bv = seasonValue(b.seasonal[idx]);
+        av = calValue(a, a.seasonal[idx]);
+        bv = calValue(b, b.seasonal[idx]);
       }
       return calendarSortDir * (av - bv);
     });
@@ -1442,14 +1548,18 @@ function showFatalError(detail) {
       tr.title = t('calendar.tentativeTitle');
     }
     const monthCells = c.seasonal.map((s) => {
-      const v = seasonValue(s);
+      const v = calValue(c, s);
       const peakMark = s.month === c.peakMonth ? ' ★' : '';
+      if (calYen) {
+        return `<td class="pct-cell" ${c.tentative ? '' : pctColor(impactShade(v))} title="${escapeHtml(fmtPct(s.index, 0))}">${fmtImpact(v) + peakMark}</td>`;
+      }
       // tentative rows: neutral cells, the shrunk value is shown as text only
       const style = c.tentative ? '' : pctColor(v);
       return `<td class="pct-cell" ${style}>${fmtPct(v, 0) + pctSymbol(v) + peakMark}</td>`;
     }).join('');
     tr.innerHTML = `
-      <td class="name-cell">${escapeHtml(c.name)}${c.tentative ? ` <span class="class-tag ended-tag">${escapeHtml(t('calendar.tentativeTag'))}</span>` : ''}</td>
+      <td class="name-cell" title="${escapeHtml(c.name)}">${rankBadge(c.name)}${escapeHtml(c.name)}${c.tentative ? ` <span class="class-tag ended-tag">${escapeHtml(t('calendar.tentativeTag'))}</span>` : ''}</td>
+      <td class="pct-cell">${c.sales12 ? fmtCompactYen(c.sales12) : '—'}</td>
       ${monthCells}
       <td><span class="class-tag" style="background:var(--${c.classification.key}-bg); color:var(--${c.classification.key});">${escapeHtml(clsLabel(c.classification.key))}</span></td>
       <td class="pct-cell">${c.eta2Text}</td>
@@ -1485,7 +1595,7 @@ function showFatalError(detail) {
   async function openColumnFilter(colKey, buttonEl) {
     if (openPopover) { closePopover(); return; }
 
-    const products = (await loadAll()).filter(inScope).filter(inPeriod);
+    const products = (await loadAll()).filter(inScope).filter(inPeriod).filter(inRank('calendar'));
     let valueList; // [{ value, label }]
     if (colKey === 'name') {
       valueList = products.map((p) => ({ value: p.name, label: p.name })).sort((a, b) => a.label.localeCompare(b.label, 'ja'));
@@ -1663,7 +1773,7 @@ function showFatalError(detail) {
     tiles.innerHTML = items.map((p) => `
       <div class="tile" role="button" tabindex="0" data-name="${escapeHtml(p.name)}">
         <div class="tile-head">
-          <span class="tile-name">${escapeHtml(p.name)}</span>
+          <span class="tile-name">${rankBadge(p.name)}${escapeHtml(p.name)}</span>
           <span class="class-tag" style="background:var(--${p.classification.key}-bg); color:var(--${p.classification.key});">${escapeHtml(clsLabel(p.classification.key))}</span>
         </div>
         <div class="tile-nums"><b>${p.sales12 ? fmtCompactYen(p.sales12) : '—'}</b>${growthChip(p.growth)}${p.active ? '' : `<span class="class-tag ended-tag">${escapeHtml(t('products.endedTag'))}</span>`}</div>
@@ -1747,7 +1857,11 @@ function showFatalError(detail) {
 
   function renderCalendarVisual(items) {
     vcalItems = items;
-    const at = (c) => seasonValue(c.seasonal[vcalMonth - 1]);
+    const at = (c) => calValue(c, c.seasonal[vcalMonth - 1]);
+    // distance from the average month: a share of it for the 2% cut-off, yen or points for the bar
+    const dev = (c) => (calYen ? c.seasonal[vcalMonth - 1].index / meanIndex(c.seasonal) : at(c)) - 1;
+    const size = (c) => (calYen ? at(c) : at(c) - 1);
+    document.querySelector('[data-i18n="vcal.monthNote"]').textContent = t(calYen ? 'vcal.monthNoteYen' : 'vcal.monthNote');
     const picker = document.getElementById('vcal-months');
     picker.innerHTML = Array.from({ length: 12 }, (_, i) => i + 1).map((m) =>
       `<button type="button" class="month-btn${m === vcalMonth ? ' is-active' : ''}" data-m="${m}">${escapeHtml(monthLabel(m))}</button>`).join('');
@@ -1757,15 +1871,15 @@ function showFatalError(detail) {
     }));
     // only series with a seasonal verdict: elsewhere the 月度 differences are noise
     const pool = items.filter((c) => !c.tentative && (c.classification.key === 'seasonal' || c.classification.key === 'seasonal-spiky'));
-    const strong = pool.filter((c) => at(c) > 1.02).sort((a, b) => at(b) - at(a)).slice(0, 15);
-    const weak = pool.filter((c) => at(c) < 0.98).sort((a, b) => at(a) - at(b)).slice(0, 10);
-    const maxDev = Math.max(0.2, ...[...strong, ...weak].map((c) => Math.abs(at(c) - 1)));
+    const strong = pool.filter((c) => dev(c) > 0.02).sort((a, b) => at(b) - at(a)).slice(0, 15);
+    const weak = pool.filter((c) => dev(c) < -0.02).sort((a, b) => at(a) - at(b)).slice(0, 10);
+    const maxDev = Math.max(calYen ? 1 : 0.2, ...[...strong, ...weak].map((c) => Math.abs(size(c))));
     const list = (arr, up) => (arr.length ? arr.map((c) => {
       const v = at(c);
-      return `<div class="dv-row" data-name="${escapeHtml(c.name)}" title="${escapeHtml(t('vcal.rowTip', c.name, monthLabel(vcalMonth), fmtPct(v, 0)))}">
-        <span class="dv-name">${escapeHtml(c.name)}</span>
-        <span class="dv-bar"><i class="${up ? 'is-up' : 'is-down'}" style="width:${(Math.abs(v - 1) / maxDev * 100).toFixed(1)}%"></i></span>
-        <span class="dv-val ${up ? 'up' : 'down'}">${fmtSignedPct(v - 1, 0)}</span>
+      return `<div class="dv-row" data-name="${escapeHtml(c.name)}" title="${escapeHtml(t('vcal.rowTip', c.name, monthLabel(vcalMonth), calYen ? fmtPct(c.seasonal[vcalMonth - 1].index, 0) : fmtPct(v, 0)))}">
+        <span class="dv-name">${rankBadge(c.name)}${escapeHtml(c.name)}</span>
+        <span class="dv-bar"><i class="${up ? 'is-up' : 'is-down'}" style="width:${(Math.abs(size(c)) / maxDev * 100).toFixed(1)}%"></i></span>
+        <span class="dv-val ${up ? 'up' : 'down'}">${calYen ? fmtImpact(v) : fmtSignedPct(v - 1, 0)}</span>
         ${growthChip(c.growth)}
       </div>`;
     }).join('') : `<p class="muted-small">${escapeHtml(t('vcal.none'))}</p>`);
@@ -1787,15 +1901,15 @@ function showFatalError(detail) {
       if (box.checked) vcalClasses.add(box.value); else vcalClasses.delete(box.value);
       renderCalendarVisual(vcalItems);
     }));
-    const cells = (seasonal, peak, tentative) => seasonal.map((s) => {
-      const v = seasonValue(s);
-      const bg = tentative ? null : heatBg(v);
-      return `<i class="${s.month === peak ? 'is-peak' : ''}" style="background:${bg || 'var(--line-soft)'}" title="${escapeHtml(monthLabel(s.month) + ' ' + fmtPct(v, 0))}"></i>`;
+    const cells = (seasonal, peak, tentative, c) => seasonal.map((s) => {
+      const v = c ? calValue(c, s) : seasonValue(s);
+      const bg = tentative ? null : heatBg(c && calYen ? impactShade(v) : v);
+      return `<i class="${s.month === peak ? 'is-peak' : ''}" style="background:${bg || 'var(--line-soft)'}" title="${escapeHtml(monthLabel(s.month) + ' ' + (c && calYen ? fmtImpact(v) : fmtPct(v, 0)))}"></i>`;
     }).join('');
     const head = `<div class="smap-row smap-head"><span class="smap-name"></span><span class="smap-cells">${
       Array.from({ length: 12 }, (_, i) => `<b>${escapeHtml(monthLabel(i + 1))}</b>`).join('')}</span></div>`;
     let shop = '';
-    if (seasonMode === 'absolute' && analysisCtx) {
+    if (seasonMode === 'absolute' && !calYen && analysisCtx) {
       const ss = periodCtx().mu.map((m, i) => ({ month: i + 1, index: Math.exp(m), relative: 1 }));
       const peak = ss.reduce((a, b) => (b.index > a.index ? b : a)).month;
       shop = `<div class="smap-row smap-shop"><span class="smap-name">${escapeHtml(t('vcal.shop'))}</span><span class="smap-cells">${cells(ss, peak, false)}</span></div>`;
@@ -1805,9 +1919,9 @@ function showFatalError(detail) {
     shown.forEach((c) => groups[c.peakMonth - 1].push(c));
     const body = groups.map((g, i) => {
       if (!g.length) return '';
-      g.sort((a, b) => seasonValue(b.seasonal[i]) - seasonValue(a.seasonal[i]));
+      g.sort((a, b) => calValue(b, b.seasonal[i]) - calValue(a, a.seasonal[i]));
       return `<div class="smap-group">${escapeHtml(t('vcal.peakGroup', monthLabel(i + 1), g.length))}</div>`
-        + g.map((c) => `<div class="smap-row" data-name="${escapeHtml(c.name)}"><span class="smap-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span><span class="smap-cells">${cells(c.seasonal, c.peakMonth, c.tentative)}</span></div>`).join('');
+        + g.map((c) => `<div class="smap-row" data-name="${escapeHtml(c.name)}"><span class="smap-name" title="${escapeHtml(c.name)}">${rankBadge(c.name)}${escapeHtml(c.name)}</span><span class="smap-cells">${cells(c.seasonal, c.peakMonth, c.tentative, c)}</span></div>`).join('');
     }).join('');
     document.getElementById('vcal-map').innerHTML = shown.length ? head + shop + body : `<p class="muted-small">${escapeHtml(t('vcal.none'))}</p>`;
   }
@@ -2054,6 +2168,7 @@ function showFatalError(detail) {
   // .xlsx uploads and older products.json files have no 受注方法: they drop out while filtering.
   async function loadAll() {
     const all = await SalesDB.getAll();
+    updateRanks(all);
     if (!chFilter) return all;
     return all.filter((p) => p.rows.some((r) => r.ch)).map(withChannel).filter((p) => p.rows.some((r) => r.sales > 0));
   }
@@ -2354,7 +2469,7 @@ function showFatalError(detail) {
     tbody.innerHTML = '';
     if (!products.length) {
       empty.hidden = false;
-      scopeBar.innerHTML = '';
+      scopeBar.innerHTML = document.getElementById('momentum-rank').innerHTML = '';
       document.getElementById('momentum-count').textContent = '';
       return;
     }
@@ -2364,10 +2479,12 @@ function showFatalError(detail) {
     document.querySelectorAll('.mom-win-btn').forEach((b) => b.classList.toggle('is-active', Number(b.dataset.n) === momN));
     document.getElementById('momentum-min').value = String(momMin);
 
-    const items = products.filter(inScope).filter(inPeriod).map((p) => {
+    const pool = products.filter(inScope).filter(inPeriod).map((p) => {
       const m = momentumOf(p, momN);
       return m && { name: p.name, cls: analysisOf(p).classification.key, ...m };
     }).filter((x) => x && x.baseSales >= momMin);
+    renderRankBar('momentum', pool, renderMomentum);
+    const items = pool.filter(inRank('momentum'));
 
     const val = (x) => {
       switch (momSortKey) {
@@ -2392,7 +2509,7 @@ function showFatalError(detail) {
 
     tbody.innerHTML = items.map((x) => `
       <tr data-name="${escapeHtml(x.name)}">
-        <td class="name-cell">${escapeHtml(x.name)}${x.isNew ? ` <span class="class-tag ended-tag" title="${escapeHtml(t('mom.newTitle'))}">${escapeHtml(t('mom.newTag'))}</span>` : ''}</td>
+        <td class="name-cell">${rankBadge(x.name)}${escapeHtml(x.name)}${x.isNew ? ` <span class="class-tag ended-tag" title="${escapeHtml(t('mom.newTitle'))}">${escapeHtml(t('mom.newTag'))}</span>` : ''}</td>
         <td><span class="class-tag" style="background:var(--${x.cls}-bg); color:var(--${x.cls});">${escapeHtml(clsLabel(x.cls))}</span></td>
         <td class="pct-cell">${fmtCompactYen(x.actual)}</td>
         <td class="pct-cell">${fmtCompactYen(x.expected)}</td>
@@ -2430,7 +2547,7 @@ function showFatalError(detail) {
     const maxDev = Math.max(0.3, ...[...up, ...down].map(dev));
     const list = (arr, isUp) => (arr.length ? arr.map((x) => `
       <div class="mom-row" data-name="${escapeHtml(x.name)}" title="${escapeHtml(t('mom.rowTip', x.name, fmtCompactYen(x.actual), fmtCompactYen(x.expected)))}">
-        <span class="dv-name">${escapeHtml(x.name)}</span>
+        <span class="dv-name">${rankBadge(x.name)}${escapeHtml(x.name)}</span>
         <span class="dv-bar"><i class="${isUp ? 'is-up' : 'is-down'}" style="width:${Math.min(100, dev(x) / maxDev * 100).toFixed(1)}%"></i></span>
         <span class="dv-val ${isUp ? 'up' : 'down'}">${fmtPct(x.ratio, 0)}</span>
         ${growthChip(x.yoy, t('mom.yoyTip'))}
