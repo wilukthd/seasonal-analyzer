@@ -254,7 +254,10 @@ Settings live in `SalesStats.CONFIG` (`js/stats.js`).
 - **Spikes.** Ranked by robust z (median / MAD) of the model residual, i.e. how far a month
   is from what was expected for that year and 月度; % shown = vs. expected. "Spiky" = at
   least 0.5 spikes (z > 3.5) per year.
-- **判定.** 季節性あり / 季節性＋スパイク / スパイク主導 / 季節性なし（安定） / データ不足.
+- **判定.** 季節性あり / 季節性＋スパイク / 季節性（弱） / スパイク主導 / 季節性なし（安定） /
+  データ不足. 季節性（弱） (decided 2026-12-23): a real pattern whose highest and lowest seasonal
+  index, as shown, are under 40 points apart (`weakAmplitude`) — repeats every year but hardly
+  matters for planning. It takes the place of 季節性＋スパイク too; the spikes stay listed.
 - **Year-on-year** compares only the 月度 present in both years; partial years are labelled.
 - **Spike factor diagnosis** (客単価上昇 / 既存顧客の再購買 / 新規顧客の増加) is unchanged: a
   heuristic starting point, not a final answer.

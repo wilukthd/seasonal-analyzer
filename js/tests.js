@@ -121,6 +121,16 @@
       },
     },
     {
+      name: 'Mild season (±12%), 8 years, 5% noise → 季節性（弱）; July ×2 instead → 季節性あり',
+      run: () => {
+        const keyShare = (as, ks) => as.filter((a) => ks.includes(a.classification.key)).length / as.length;
+        const mild = many(100, (nm) => series(96, (i, y, m) => 100000 * (1 + 0.12 * Math.sin(m / 12 * 2 * Math.PI)) * (1 + 0.05 * nm())), 610);
+        const big = many(100, (nm) => series(96, (i, y, m) => 100000 * (m === 7 ? 2 : 1) * (1 + 0.05 * nm())), 620);
+        const a = keyShare(mild, ['seasonal-weak']), b = keyShare(big, ['seasonal', 'seasonal-spiky']);
+        return { pass: a >= 0.95 && b >= 0.95, detail: `mild → weak ${pct(a)}, July ×2 → seasonal ${pct(b)}` };
+      },
+    },
+    {
       name: 'Level doubles mid-year (2022-07), otherwise flat → not seasonal',
       run: () => {
         const share = seasonalShare(many(200, (nm) => series(60, (i, y, m) => 100000 * (y > 2022 || (y === 2022 && m >= 7) ? 2 : 1) * (1 + 0.1 * nm())), 700));

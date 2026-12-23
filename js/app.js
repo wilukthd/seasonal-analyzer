@@ -899,6 +899,7 @@ function showFatalError(detail) {
     let reason;
     if (!s.ok) reason = t('rel.reasonInsufficient', C.minMonths, C.minPerMonth);
     else if (a.test.p == null) reason = t('rel.reasonNoTest');
+    else if (a.classification.key === 'seasonal-weak') reason = t('rel.reasonWeak', fmtP(a.test.p), Math.round(a.gap * 100), Math.round(C.weakAmplitude * 100));
     else if (a.test.p < C.alpha && a.bigEnough) reason = t('rel.reasonSeasonal', fmtP(a.test.p), fmtOmega(a));
     else if (a.test.p < C.alpha) reason = t('rel.reasonSmall', fmtP(a.test.p), Math.round(a.amplitude * 100), Math.round(C.minAmplitude * 100));
     else reason = t('rel.reasonNotSeasonal', fmtP(a.test.p));
@@ -1841,7 +1842,7 @@ function showFatalError(detail) {
     }).join('');
     container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="trend-svg map-svg" preserveAspectRatio="xMidYMid meet">${zones}${grid}${dots}${labels}</svg>`;
     container.querySelectorAll('.map-dot').forEach((g) => g.addEventListener('click', () => openProductDetail(g.dataset.name)));
-    const keys = ['seasonal', 'seasonal-spiky', 'spiky', 'stable', 'insufficient'].filter((k) => pts.some((p) => p.classification.key === k));
+    const keys = ['seasonal', 'seasonal-spiky', 'seasonal-weak', 'spiky', 'stable', 'insufficient'].filter((k) => pts.some((p) => p.classification.key === k));
     legend.innerHTML = keys.map((k) => `<span><i style="background:var(--${k})"></i>${escapeHtml(clsLabel(k))}</span>`).join('')
       + `<span>${escapeHtml(t('vprod.legendShapes'))}</span>`;
   }
@@ -1852,7 +1853,7 @@ function showFatalError(detail) {
     const cur = d.getMonth() + 1 + (d.getDate() >= 21 ? 1 : 0);   // this 月度 (13 = next January)
     return (cur % 12) + 1;                                           // the 月度 after it
   })();
-  const vcalClasses = new Set(['seasonal', 'seasonal-spiky']);
+  const vcalClasses = new Set(['seasonal', 'seasonal-spiky', 'seasonal-weak']);
   let vcalItems = [];
 
   function renderCalendarVisual(items) {
@@ -1870,7 +1871,7 @@ function showFatalError(detail) {
       renderCalendarVisual(vcalItems);
     }));
     // only series with a seasonal verdict: elsewhere the 月度 differences are noise
-    const pool = items.filter((c) => !c.tentative && (c.classification.key === 'seasonal' || c.classification.key === 'seasonal-spiky'));
+    const pool = items.filter((c) => !c.tentative && c.classification.key.startsWith('seasonal'));
     const strong = pool.filter((c) => dev(c) > 0.02).sort((a, b) => at(b) - at(a)).slice(0, 15);
     const weak = pool.filter((c) => dev(c) < -0.02).sort((a, b) => at(a) - at(b)).slice(0, 10);
     const maxDev = Math.max(calYen ? 1 : 0.2, ...[...strong, ...weak].map((c) => Math.abs(size(c))));
@@ -1894,7 +1895,7 @@ function showFatalError(detail) {
     const counts = new Map();
     items.forEach((c) => counts.set(c.classification.key, (counts.get(c.classification.key) || 0) + 1));
     chips.innerHTML = `<span class="scope-label">${escapeHtml(t('vcal.classes'))}</span>`
-      + ['seasonal', 'seasonal-spiky', 'spiky', 'stable', 'insufficient'].filter((k) => counts.has(k)).map((k) => `
+      + ['seasonal', 'seasonal-spiky', 'seasonal-weak', 'spiky', 'stable', 'insufficient'].filter((k) => counts.has(k)).map((k) => `
         <label class="scope-chip${vcalClasses.has(k) ? ' is-on' : ''}"><input type="checkbox" value="${k}" ${vcalClasses.has(k) ? 'checked' : ''} />
           ${escapeHtml(clsLabel(k))} <span class="scope-n">${counts.get(k)}</span></label>`).join('');
     chips.querySelectorAll('input').forEach((box) => box.addEventListener('change', () => {

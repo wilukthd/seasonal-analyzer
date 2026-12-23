@@ -19,6 +19,7 @@
 //     residual and still show as spikes (flagCampaigns).
 //   Size — "seasonal" needs p < alpha AND best and worst 月度 at least minAmplitude apart, so a long,
 //     quiet series with a tiny pattern (or 3月度 being a 28-day 月度) is not called seasonal.
+//     A real pattern under weakAmplitude in the index shown is 'seasonal-weak' (季節性（弱）).
 //
 // Language-agnostic: returns keys; labels live in i18n.js.
 
@@ -33,6 +34,7 @@ const SalesStats = (() => {
     band: 1.645,            // 90% band
     defaultTau2: 0.17,      // between-series variance of log 月度 effects if it can't be estimated
     minAmplitude: 0.15,     // best − worst 月度 index needed to call a pattern seasonal
+    weakAmplitude: 0.40,    // a seasonal pattern with a smaller gap than this (as shown) is 'seasonal-weak'
     maxGrowth: 3,           // detrend: yearly growth clipped to ÷3 … ×3
     campaignsPerYear: 2,    // at most this many campaign cells left out per year
     campaignYearMonths: 6,  // ... and only in years with at least this many selling months
@@ -345,14 +347,18 @@ const SalesStats = (() => {
     const dips = [...modeled].sort((a, b) => a.z - b.z).slice(0, 5);
 
     const bigEnough = amplitude != null && amplitude >= CONFIG.minAmplitude;
+    // the gap as the reader sees it, in the shrunk index: decides 季節性あり or 季節性（弱）
+    const shown = seasonal.map((s) => s.index);
+    const gap = Math.max(...shown) - Math.min(...shown);
     let key;
     if (!sufficiency.ok || test.p == null) key = 'insufficient';
+    else if (test.p < CONFIG.alpha && bigEnough && gap < CONFIG.weakAmplitude) key = 'seasonal-weak';
     else if (test.p < CONFIG.alpha && bigEnough) key = spiky ? 'seasonal-spiky' : 'seasonal';
     else key = spiky ? 'spiky' : 'stable';
 
     return {
       rowsWithRatio, seasonal, weight, sufficiency, test, spikeCount, spiky,
-      amplitude, bigEnough, campaignCount: campaigns.size, growth,
+      amplitude, bigEnough, gap, campaignCount: campaigns.size, growth,
       yoy: yearOnYear(rows), classification: { key }, spikes, dips,
     };
   }

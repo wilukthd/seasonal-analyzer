@@ -16,6 +16,8 @@
   /* 判定 (stats.js classification keys) */
   --seasonal-spiky: #6B5B73;      /* 季節性＋スパイク */
   --seasonal-spiky-bg: #EAE5EC;
+  --seasonal-weak: #55702B;       /* 季節性（弱） */
+  --seasonal-weak-bg: #EDF2E1;
   --spiky: #A8791C;               /* スパイク主導 */
   --spiky-bg: #F3EBD9;
   --stable: #3E5F78;              /* 季節性なし（安定） */
